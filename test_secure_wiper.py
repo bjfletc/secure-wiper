@@ -68,5 +68,27 @@ class TestSecureWiperApp(unittest.TestCase):
             mock_after.assert_any_call(0, frame.update_visual, 50.0)
             mock_after.assert_any_call(0, frame.update_visual, 100.0)
 
+    @patch('secure_wiper.time.sleep')
+    @patch('secure_wiper.subprocess.run')
+    def test_format_drive_worker(self, mock_run, mock_sleep):
+        """Ensure the format worker calls parted and mkfs correctly."""
+        import secure_wiper
+        secure_wiper.DRY_RUN = False
+        
+        frame = self.app.format_frame
+        frame.set_drive("/dev/mock")
+        
+        with patch.object(frame, 'after') as mock_after:
+            frame._format_worker("ext4")
+            
+            # Check parted mklabel
+            mock_run.assert_any_call(['parted', '-s', '/dev/mock', 'mklabel', 'gpt'])
+            # Check parted mkpart
+            mock_run.assert_any_call(['parted', '-s', '/dev/mock', 'mkpart', 'primary', '0%', '100%'])
+            # Check mkfs
+            mock_run.assert_any_call(['mkfs', '-t', 'ext4', '/dev/mock1'])
+            
+            self.assertTrue(mock_after.called)
+
 if __name__ == '__main__':
     unittest.main()

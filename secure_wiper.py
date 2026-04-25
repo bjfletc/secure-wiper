@@ -225,17 +225,22 @@ class FormatFrame(ctk.CTkFrame):
 
     def format_drive(self):
         fs = self.fs_var.get()
-        self.status.configure(text="Formatting... (Simulated in DRY_RUN)")
+        self.status.configure(text="Formatting... This may take a moment.")
+        self.format_btn.configure(state="disabled")
+        threading.Thread(target=self._format_worker, args=(fs,), daemon=True).start()
+        
+    def _format_worker(self, fs):
         if not DRY_RUN:
             # Create fresh partition table and partition
             subprocess.run(['parted', '-s', self.target_drive, 'mklabel', 'gpt'])
+            time.sleep(1) # Wait for OS to register new label
             subprocess.run(['parted', '-s', self.target_drive, 'mkpart', 'primary', '0%', '100%'])
+            time.sleep(1) # Wait for OS to register new partition
             # Format
             part = f"{self.target_drive}1" if "nvme" not in self.target_drive else f"{self.target_drive}p1"
             subprocess.run(['mkfs', '-t', fs, part])
         
-        self.status.configure(text=f"Successfully formatted as {fs}. Safe to remove.", text_color="#34A853")
-        self.format_btn.configure(state="disabled")
+        self.after(0, lambda: self.status.configure(text=f"Successfully formatted as {fs}. Safe to remove.", text_color="#34A853"))
 
 if __name__ == "__main__":
     app = SecureWiperApp()

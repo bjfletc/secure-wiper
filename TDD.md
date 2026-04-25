@@ -12,9 +12,9 @@ The application follows a monolithic, multi-frame view architecture extending `c
 * **System calls:** `lsblk` (parsing block devices and byte sizes), `dd` (zero-filling), `parted` / `mkfs` (re-partitioning).
 
 ## 3. Data Flow & Subprocesses
-1. **Enumeration:** Uses `subprocess.run` to pull `lsblk` data, strictly filtering optical drives via minor node exclusions. Total byte size is queried with `lsblk -b` prior to wipe execution.
+1. **Enumeration:** Uses `subprocess.run` to pull `lsblk` data, strictly filtering optical drives via minor node exclusions. Total byte size is queried with `lsblk -b -d` prior to wipe execution to accurately fetch root block device size.
 2. **Sanitization:** Initiates `dd` in a daemonized `threading.Thread` to prevent blocking the Tkinter `mainloop()`. Progress relies on parsing the `dd status=progress` `stderr` pipe via regular expressions to extract exact bytes copied, allowing precise UI percentage interpolation.
-3. **Restoration:** Utilizes `parted` to enforce a clean GPT partition table, circumventing residual MBR artifacts.
+3. **Restoration:** Utilizes `parted` to enforce a clean GPT partition table, and `mkfs` to format. These system calls are executed within a daemonized `threading.Thread` to maintain GUI responsiveness, implementing delays between operations to allow OS propagation.
 
 ## 4. Security Considerations
 * **Dry-Run Default:** `DRY_RUN` constant isolates destructive logic during development.
