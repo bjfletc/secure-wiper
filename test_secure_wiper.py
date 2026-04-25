@@ -47,11 +47,11 @@ class TestSecureWiperApp(unittest.TestCase):
         
         # Mock dd stderr output
         mock_process = MagicMock()
-        mock_process.stderr.readline.side_effect = [
-            "250 bytes copied\n",
-            "500 bytes copied\n",
-            "1000 bytes copied\n",
-            ""
+        mock_process.stderr.read.side_effect = [
+            b"250 bytes copied\r",
+            b"500 bytes copied\r",
+            b"1000 bytes copied\r",
+            b""
         ]
         mock_process.poll.return_value = 0
         mock_popen.return_value = mock_process
@@ -68,12 +68,19 @@ class TestSecureWiperApp(unittest.TestCase):
             mock_after.assert_any_call(0, frame.update_visual, 50.0)
             mock_after.assert_any_call(0, frame.update_visual, 100.0)
 
+    @patch('secure_wiper.os.path.exists')
     @patch('secure_wiper.time.sleep')
     @patch('secure_wiper.subprocess.run')
-    def test_format_drive_worker(self, mock_run, mock_sleep):
+    def test_format_drive_worker(self, mock_run, mock_sleep, mock_exists):
         """Ensure the format worker calls parted and mkfs correctly."""
         import secure_wiper
         secure_wiper.DRY_RUN = False
+        
+        # Configure mock run to always return success
+        mock_process = MagicMock()
+        mock_process.returncode = 0
+        mock_run.return_value = mock_process
+        mock_exists.return_value = True
         
         frame = self.app.format_frame
         frame.set_drive("/dev/mock")
@@ -82,11 +89,11 @@ class TestSecureWiperApp(unittest.TestCase):
             frame._format_worker("ext4")
             
             # Check parted mklabel
-            mock_run.assert_any_call(['parted', '-s', '/dev/mock', 'mklabel', 'gpt'])
+            mock_run.assert_any_call(['parted', '-s', '/dev/mock', 'mklabel', 'gpt'], capture_output=True, text=True)
             # Check parted mkpart
-            mock_run.assert_any_call(['parted', '-s', '/dev/mock', 'mkpart', 'primary', '0%', '100%'])
+            mock_run.assert_any_call(['parted', '-a', 'opt', '-s', '/dev/mock', 'mkpart', 'primary', '0%', '100%'], capture_output=True, text=True)
             # Check mkfs
-            mock_run.assert_any_call(['mkfs', '-t', 'ext4', '/dev/mock1'])
+            mock_run.assert_any_call(['mkfs', '-t', 'ext4', '/dev/mock1'], capture_output=True, text=True)
             
             self.assertTrue(mock_after.called)
 

@@ -183,19 +183,33 @@ class WipeProgressFrame(ctk.CTkFrame):
             except Exception:
                 pass
                 
-            cmd = ['dd', 'if=/dev/zero', f'of={drive}', 'bs=4M', 'status=progress']
-            process = subprocess.Popen(cmd, stderr=subprocess.PIPE, text=True)
+            cmd = ['dd', 'if=/dev/zero', f'of={drive}', 'bs=4M', 'status=progress', 'conv=fsync']
+            process = subprocess.Popen(cmd, stderr=subprocess.PIPE, bufsize=0)
             
+            buffer = b""
             while True:
-                line = process.stderr.readline()
-                if not line and process.poll() is not None:
+                chunk = process.stderr.read(1024)
+                if not chunk and process.poll() is not None:
                     break
-                
-                match = re.search(r'(\d+)\s+bytes', line)
-                if match and total_bytes > 1:
-                    copied = int(match.group(1))
-                    pct = min(100, (copied / total_bytes) * 100)
-                    self.after(0, self.update_visual, pct)
+                if chunk:
+                    buffer += chunk
+                    while b'\r' in buffer or b'\n' in buffer:
+                        r_idx = buffer.find(b'\r')
+                        n_idx = buffer.find(b'\n')
+                        if r_idx == -1: idx = n_idx
+                        elif n_idx == -1: idx = r_idx
+                        else: idx = min(r_idx, n_idx)
+                        
+                        line = buffer[:idx].decode('utf-8', errors='replace')
+                        buffer = buffer[idx+1:]
+                        
+                        match = re.search(r'(\d+)\s+bytes', line)
+                        if match and total_bytes > 1:
+                            copied = int(match.group(1))
+                            pct = min(100, (copied / total_bytes) * 100)
+                            self.after(0, self.update_visual, pct)
+                            if pct >= 99:
+                                self.after(0, lambda: self.status_label.configure(text="Syncing data to disk... Please wait."))
             
             self.after(0, self.update_visual, 100)
             
@@ -231,16 +245,61 @@ class FormatFrame(ctk.CTkFrame):
         
     def _format_worker(self, fs):
         if not DRY_RUN:
+            self.after(0, lambda: self.status.configure(text="Unmounting old partitions..."))
+            import glob
+            for p in glob.glob(f"{self.target_drive}*"):
+                subprocess.run(['umount', p], capture_output=True)
+            
+            subprocess.run(['partprobe', self.target_drive], capture_output=True)
+            subprocess.run(['udevadm', 'settle'])
+                
+            self.after(0, lambda: self.status.configure(text="Creating partition table..."))
             # Create fresh partition table and partition
-            subprocess.run(['parted', '-s', self.target_drive, 'mklabel', 'gpt'])
-            time.sleep(1) # Wait for OS to register new label
-            subprocess.run(['parted', '-s', self.target_drive, 'mkpart', 'primary', '0%', '100%'])
-            time.sleep(1) # Wait for OS to register new partition
+            res_label = subprocess.run(['parted', '-s', self.target_drive, 'mklabel', 'gpt'], capture_output=True, text=True)
+            if res_label.returncode != 0:
+                time.sleep(1)
+                res_label = subprocess.run(['parted', '-s', self.target_drive, 'mklabel', 'gpt'], capture_output=True, text=True)
+                if res_label.returncode != 0:
+                    self.after(0, lambda: self.status.configure(text=f"Error: {res_label.stderr.strip()}", text_color="#EA4335"))
+                    self.after(0, lambda: self.format_btn.configure(state="normal"))
+                    return
+                
+            subprocess.run(['udevadm', 'settle'])
+            
+            self.after(0, lambda: self.status.configure(text="Creating partition..."))
+            res_part = subprocess.run(['parted', '-a', 'opt', '-s', self.target_drive, 'mkpart', 'primary', '0%', '100%'], capture_output=True, text=True)
+            if res_part.returncode != 0:
+                self.after(0, lambda: self.status.configure(text=f"Error: {res_part.stderr.strip()}", text_color="#EA4335"))
+                self.after(0, lambda: self.format_btn.configure(state="normal"))
+                return
+                
+            subprocess.run(['partprobe', self.target_drive], capture_output=True)
+            subprocess.run(['udevadm', 'settle'])
+            
             # Format
+            self.after(0, lambda: self.status.configure(text=f"Formatting as {fs}..."))
             part = f"{self.target_drive}1" if "nvme" not in self.target_drive else f"{self.target_drive}p1"
-            subprocess.run(['mkfs', '-t', fs, part])
+            
+            # Give the OS a final moment to register the device node
+            if not os.path.exists(part):
+                time.sleep(2)
+                
+            # If mkfs still fails due to udev probing, we can try multiple times.
+            res_fs = None
+            for _ in range(3):
+                res_fs = subprocess.run(['mkfs', '-t', fs, part], capture_output=True, text=True)
+                if res_fs.returncode == 0:
+                    break
+                time.sleep(1)
+
+            if res_fs and res_fs.returncode != 0:
+                err = res_fs.stderr.strip() or res_fs.stdout.strip()
+                self.after(0, lambda: self.status.configure(text=f"Format failed: {err}", text_color="#EA4335"))
+                self.after(0, lambda: self.format_btn.configure(state="normal"))
+                return
         
         self.after(0, lambda: self.status.configure(text=f"Successfully formatted as {fs}. Safe to remove.", text_color="#34A853"))
+        self.after(0, lambda: self.format_btn.configure(state="normal"))
 
 if __name__ == "__main__":
     app = SecureWiperApp()
