@@ -3,6 +3,7 @@ import subprocess
 import threading
 import time
 import re
+from PIL import Image, ImageChops
 
 # ==========================================
 # SECURITY FAILSAFE: Set to False to ACTUALLY wipe data. 
@@ -17,7 +18,7 @@ class SecureWiperApp(ctk.CTk):
     def __init__(self):
         super().__init__()
         self.title("Aegis Drive Wiper")
-        self.geometry("600x450")
+        self.geometry("800x600")
         self.resizable(False, False)
         
         self.selected_drive = None
@@ -64,7 +65,7 @@ class DriveSelectionFrame(ctk.CTkFrame):
         self.drive_menu = ctk.CTkOptionMenu(self, variable=self.drive_var, values=self.drive_list, width=300)
         self.drive_menu.pack(pady=20)
         
-        ctk.CTkButton(self, text="Proceed", fg_color="#8B0000", hover_color="#5C0000", 
+        ctk.CTkButton(self, text="Proceed", fg_color="#4285F4", hover_color="#2b65c2", 
                       command=self.proceed).pack(pady=40)
 
     def refresh_drives(self):
@@ -103,7 +104,7 @@ class ConfirmationFrame(ctk.CTkFrame):
         self.btn_frame.pack(pady=20)
         
         ctk.CTkButton(self.btn_frame, text="Cancel", command=back_callback).pack(side="left", padx=10)
-        self.confirm_btn = ctk.CTkButton(self.btn_frame, text="DESTROY DATA", fg_color="red", state="disabled", command=self.next_step_callback)
+        self.confirm_btn = ctk.CTkButton(self.btn_frame, text="DESTROY DATA", fg_color="#EA4335", hover_color="#c43224", state="disabled", command=self.next_step_callback)
         self.confirm_btn.pack(side="right", padx=10)
 
     def set_drive(self, drive):
@@ -122,32 +123,49 @@ class WipeProgressFrame(ctk.CTkFrame):
         super().__init__(master)
         self.next_step_callback = next_step_callback
         
-        self.status_label = ctk.CTkLabel(self, text="Wiping Drive...", font=("Roboto", 20))
+        self.status_label = ctk.CTkLabel(self, text="Wiping Drive...", font=("Roboto", 24))
         self.status_label.pack(pady=20)
         
-        # Custom Canvas for the Drive Visual (Red to Green)
-        self.canvas = ctk.CTkCanvas(self, width=300, height=100, bg="#2b2b2b", highlightthickness=0)
-        self.canvas.pack(pady=10)
-        self.drive_rect = self.canvas.create_rectangle(10, 10, 290, 90, fill="#ff0000", outline="white", width=2)
+        # Load the base image
+        img_path = '/home/bjfletc/.gemini/antigravity/brain/745e3344-0995-48dd-8a2f-064a59f8c10b/hdd_sprite_1777137883929.png'
+        try:
+            self.base_hdd_img = Image.open(img_path).convert("RGBA")
+            self.base_hdd_img = self.base_hdd_img.resize((200, 200))
+        except FileNotFoundError:
+            self.base_hdd_img = Image.new('RGBA', (200, 200), (128, 128, 128, 255))
+
+        self.image_label = ctk.CTkLabel(self, text="")
+        self.image_label.pack(pady=10)
         
-        self.progress_label = ctk.CTkLabel(self, text="0%", font=("Roboto", 30, "bold"))
+        self.progress_label = ctk.CTkLabel(self, text="0%", font=("Roboto", 36, "bold"))
         self.progress_label.pack(pady=10)
         
-        self.continue_btn = ctk.CTkButton(self, text="Continue to Format", state="disabled", command=self.next_step_callback)
+        self.continue_btn = ctk.CTkButton(self, text="Continue to Format", state="disabled", 
+                                          command=self.next_step_callback, fg_color="#4285F4", hover_color="#2b65c2")
         self.continue_btn.pack(pady=20)
+        
+        self.update_visual(0)
 
     def start_wipe(self, drive):
         self.status_label.configure(text=f"Overwriting {drive} with zeros...")
         threading.Thread(target=self._wipe_worker, args=(drive,), daemon=True).start()
 
     def update_visual(self, percentage):
-        # Interpolate from Red (#FF0000) to Green (#00FF00)
-        r = int(255 * (1 - (percentage / 100)))
-        g = int(255 * (percentage / 100))
-        color = f"#{r:02x}{g:02x}00"
+        # Interpolate from Red (#EA4335) to Green (#34A853)
+        # Red: 234, 67, 53 -> Green: 52, 168, 83
+        r = int(234 + (percentage / 100) * (52 - 234))
+        g = int(67 + (percentage / 100) * (168 - 67))
+        b = int(53 + (percentage / 100) * (83 - 53))
+        color_hex = f"#{r:02x}{g:02x}{b:02x}"
         
-        self.canvas.itemconfig(self.drive_rect, fill=color)
-        self.progress_label.configure(text=f"{int(percentage)}%", text_color=color)
+        # Colorize the image preserving alpha
+        color_layer = Image.new('RGBA', self.base_hdd_img.size, (r, g, b, 255))
+        tinted_img = ImageChops.multiply(self.base_hdd_img.convert("RGB"), color_layer.convert("RGB"))
+        tinted_img.putalpha(self.base_hdd_img.split()[3])
+        
+        ctk_img = ctk.CTkImage(light_image=tinted_img, dark_image=tinted_img, size=(200, 200))
+        self.image_label.configure(image=ctk_img)
+        self.progress_label.configure(text=f"{int(percentage)}%", text_color=color_hex)
 
     def _wipe_worker(self, drive):
         if DRY_RUN:
@@ -155,19 +173,27 @@ class WipeProgressFrame(ctk.CTkFrame):
                 time.sleep(0.05)
                 self.after(0, self.update_visual, i)
         else:
-            # Real execution - uses dd with status progress
-            # Note: Requires running script with sudo.
+            # Get total bytes
+            total_bytes = 1
+            try:
+                res = subprocess.run(['lsblk', '-b', '-n', '-o', 'SIZE', drive], capture_output=True, text=True)
+                total_bytes = int(res.stdout.strip())
+            except Exception:
+                pass
+                
             cmd = ['dd', 'if=/dev/zero', f'of={drive}', 'bs=4M', 'status=progress']
             process = subprocess.Popen(cmd, stderr=subprocess.PIPE, text=True)
             
-            # Simplified progress reading logic
             while True:
                 line = process.stderr.readline()
                 if not line and process.poll() is not None:
                     break
-                # Real implementation would parse 'bytes copied' against 'lsblk size' to calculate %.
-                # For safety and scope, we simulate the visual update if actual dd is running in background.
-                self.after(0, self.update_visual, 50) # Placeholder for actual math
+                
+                match = re.search(r'(\d+)\s+bytes', line)
+                if match and total_bytes > 1:
+                    copied = int(match.group(1))
+                    pct = min(100, (copied / total_bytes) * 100)
+                    self.after(0, self.update_visual, pct)
             
             self.after(0, self.update_visual, 100)
             
@@ -185,7 +211,7 @@ class FormatFrame(ctk.CTkFrame):
         self.fs_var = ctk.StringVar(value="ext4")
         ctk.CTkOptionMenu(self, variable=self.fs_var, values=["ext4", "vfat", "exfat", "ntfs"]).pack(pady=20)
         
-        self.format_btn = ctk.CTkButton(self, text="Create Partition & Format", command=self.format_drive)
+        self.format_btn = ctk.CTkButton(self, text="Create Partition & Format", fg_color="#4285F4", hover_color="#2b65c2", command=self.format_drive)
         self.format_btn.pack(pady=10)
         
         self.status = ctk.CTkLabel(self, text="")
@@ -206,7 +232,7 @@ class FormatFrame(ctk.CTkFrame):
             part = f"{self.target_drive}1" if "nvme" not in self.target_drive else f"{self.target_drive}p1"
             subprocess.run(['mkfs', '-t', fs, part])
         
-        self.status.configure(text=f"Successfully formatted as {fs}. Safe to remove.", text_color="green")
+        self.status.configure(text=f"Successfully formatted as {fs}. Safe to remove.", text_color="#34A853")
         self.format_btn.configure(state="disabled")
 
 if __name__ == "__main__":

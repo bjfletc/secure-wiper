@@ -1,5 +1,5 @@
 import unittest
-from unittest.mock import patch
+from unittest.mock import patch, MagicMock
 import tkinter as tk
 from secure_wiper import SecureWiperApp
 
@@ -37,6 +37,36 @@ class TestSecureWiperApp(unittest.TestCase):
         drives = self.app.selection_frame.drive_list
         self.assertIn("/dev/sda - 500G Samsung SSD", drives)
         self.assertIn("/dev/sdb - 1T WD HDD", drives)
+
+    @patch('secure_wiper.subprocess.Popen')
+    @patch('secure_wiper.subprocess.run')
+    def test_wipe_progress_parsing(self, mock_run, mock_popen):
+        """Ensure wipe progress parses dd stderr correctly."""
+        # Mock lsblk size output
+        mock_run.return_value.stdout = "1000\n" 
+        
+        # Mock dd stderr output
+        mock_process = MagicMock()
+        mock_process.stderr.readline.side_effect = [
+            "250 bytes copied\n",
+            "500 bytes copied\n",
+            "1000 bytes copied\n",
+            ""
+        ]
+        mock_process.poll.return_value = 0
+        mock_popen.return_value = mock_process
+        
+        import secure_wiper
+        secure_wiper.DRY_RUN = False
+        
+        frame = self.app.wipe_frame
+        with patch.object(frame, 'after') as mock_after:
+            frame._wipe_worker("/dev/mock")
+            
+            # Should have called after(0, update_visual, percentage)
+            mock_after.assert_any_call(0, frame.update_visual, 25.0)
+            mock_after.assert_any_call(0, frame.update_visual, 50.0)
+            mock_after.assert_any_call(0, frame.update_visual, 100.0)
 
 if __name__ == '__main__':
     unittest.main()
