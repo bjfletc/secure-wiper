@@ -1,4 +1,4 @@
-mport customtkinter as ctk
+import customtkinter as ctk
 import subprocess
 import threading
 import time
