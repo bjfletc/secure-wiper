@@ -3,6 +3,7 @@ import subprocess
 import threading
 import time
 import re
+import os
 from PIL import Image, ImageChops
 
 # ==========================================
@@ -127,7 +128,8 @@ class WipeProgressFrame(ctk.CTkFrame):
         self.status_label.pack(pady=20)
         
         # Load the base image
-        img_path = '/home/bjfletc/.gemini/antigravity/brain/745e3344-0995-48dd-8a2f-064a59f8c10b/hdd_sprite_1777137883929.png'
+        base_dir = os.path.dirname(os.path.abspath(__file__))
+        img_path = os.path.join(base_dir, 'hdd_icon.png')
         try:
             self.base_hdd_img = Image.open(img_path).convert("RGBA")
             self.base_hdd_img = self.base_hdd_img.resize((200, 200))
@@ -176,7 +178,7 @@ class WipeProgressFrame(ctk.CTkFrame):
             # Get total bytes
             total_bytes = 1
             try:
-                res = subprocess.run(['lsblk', '-b', '-n', '-o', 'SIZE', drive], capture_output=True, text=True)
+                res = subprocess.run(['lsblk', '-b', '-d', '-n', '-o', 'SIZE', drive], capture_output=True, text=True)
                 total_bytes = int(res.stdout.strip())
             except Exception:
                 pass
