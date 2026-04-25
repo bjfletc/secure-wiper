@@ -1,4 +1,4 @@
-import customtkinter as ctk
+mport customtkinter as ctk
 import subprocess
 import threading
 import time
@@ -7,7 +7,7 @@ import re
 # ==========================================
 # SECURITY FAILSAFE: Set to False to ACTUALLY wipe data. 
 # Keep True for testing the GUI and logic.
-DRY_RUN = True
+DRY_RUN = False
 # ==========================================
 
 ctk.set_appearance_mode("Dark")
