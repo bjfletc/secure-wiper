@@ -206,6 +206,8 @@ class FormatPage(QWidget):
             item = self._fs_rows_container.takeAt(0)
             w = item.widget()
             if w is not None:
+                w.hide()
+                w.setParent(None)
                 w.deleteLater()
 
         for spec in specs:
