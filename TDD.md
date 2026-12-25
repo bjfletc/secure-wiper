@@ -1,22 +1,19 @@
-#### `TDD.md` (Technical Design Document)
-```markdown
-# Technical Design Document: Aegis Wiper
+# Technical Design Document: Aegis Drive Wiper v2
 
 ## 1. Architecture Overview
-The application follows a monolithic, multi-frame view architecture extending `customtkinter.CTk`. State transitions are handled by passing callback functions from the main App class to child Frames. The UI utilizes a spacious 800x600 layout heavily inspired by Google Antigravity aesthetics, applying vibrant accent colors for state indication.
 
-## 2. Dependencies
-* **Python 3.x**
-* **customtkinter:** Modern UI components and typography (Roboto).
-* **pillow (PIL):** High-resolution image handling and dynamic RGBA channel tinting for the progress sprite.
-* **System calls:** `lsblk` (parsing block devices and byte sizes), `dd` (zero-filling), `parted` / `mkfs` (re-partitioning).
+Aegis v2 uses a layered Python + `PySide6` (Qt6) architecture that strictly separates block-device engine logic (`aegis/`) from presentation widgets (`aegis/ui/`):
 
-## 3. Data Flow & Subprocesses
-1. **Enumeration:** Uses `subprocess.run` to pull `lsblk` data, strictly filtering optical drives via minor node exclusions. Total byte size is queried with `lsblk -b -d` prior to wipe execution to accurately fetch root block device size.
-2. **Sanitization:** Initiates `dd` in a daemonized `threading.Thread` to prevent blocking the Tkinter `mainloop()`. Progress relies on reading raw, unbuffered byte chunks (`bufsize=0`) from the `dd status=progress` `stderr` pipe and splitting by carriage returns (`\r`), to avoid block-buffering hangs. Extracted values are used for precise UI percentage interpolation.
-3. **Restoration:** Utilizes `parted` to enforce a clean GPT partition table, and `mkfs` to format. These system calls are executed within a daemonized `threading.Thread` to maintain GUI responsiveness. To prevent "Device or resource busy" errors from kernel probing, it forcefully unmounts any stale nodes, and strategically invokes `partprobe` and `udevadm settle` before proceeding with `mkfs`.
+- **`secure_wiper.py`** — Thin CLI launcher parsing `--dry-run` and automatically applying a `QT_QPA_PLATFORM=xcb` fallback when launched via `sudo` on Wayland sessions where `XDG_RUNTIME_DIR` is inaccessible to root.
+- **`aegis/models.py`** — Frozen dataclasses (`DriveInfo`, `WipeTelemetry`, `FilesystemSpec`, `FormatOptions`), enums (`MediaType`, `SafetyStatus`, `WipeMethod`, `PartitionScheme`), and typed exceptions.
+- **`aegis/discovery.py`** — Parses `lsblk -J -b` trees recursively to detect nested system mountpoints, open `dm-crypt` mappings, read-only devices, media types, and `/sys/block/<dev>/queue/discard_max_bytes`.
+- **`aegis/telemetry.py`** — Reads `/sys/block/<dev>/stat` (column 7: physical 512-byte sectors written) and `/proc/meminfo` (`Dirty` + `Writeback`), computing rolling EMA throughput, ETA, and active-I/O liveness.
+- **`aegis/wipe_engine.py`** — Executes exact-size `dd` passes (4 MiB aligned `oflag=direct` blocks + 512 B trailing remainder so `dd` exits `0` cleanly without ambiguous `ENOSPC`), falls back automatically to `conv=fsync` + kernel `/sys/block` telemetry if a USB bridge rejects `O_DIRECT` (`EINVAL`), supports `/dev/urandom` and `blkdiscard`, unmounts partitions pre-wipe, and polls non-blockingly via `selectors` for instant cancellation.
+- **`aegis/format_engine.py`** — Handles universal kernel partition naming (`partition_path`: `p1` for digit-suffixed devices like `nvme0n1` and `mmcblk0`; `1` for `sdb`), probes installed `mkfs.*` tools at runtime, attaches OS-compatibility labels, validates per-filesystem volume labels, and synchronizes `wipefs` / `parted` / `partprobe` / `udevadm settle` / `mkfs` / `sync`.
+- **`aegis/ui/`** — Focused Qt6 widgets (`AegisMainWindow`, `StepperWidget`, `DriveCard`, `MediaProgressWidget`, `SelectPage`, `ConfirmPage`, `WipePage`, `FormatPage`) styled via centralized WCAG 2.1 AA design tokens in `theme.py`.
 
-## 4. Security Considerations
-* **Dry-Run Default:** `DRY_RUN` constant isolates destructive logic during development.
-* **Privilege:** Intentionally avoids Polkit implementations in code; expects environment elevation prior to execution to reduce surface area.
-```
+## 2. Threading & Lifecycle Safety
+
+- Long-running wipe and format operations execute inside dedicated `QThread` workers (`WipeWorker`, `FormatWorker`) communicating with the GUI thread exclusively through Qt signals.
+- `AegisMainWindow.closeEvent` intercepts window close during active I/O to prevent orphaned root `dd`/`blkdiscard` subprocesses.
+- Defense-in-depth: `assert_drive_wipeable()` enforces safety checks in the engine layer independent of UI locks.
