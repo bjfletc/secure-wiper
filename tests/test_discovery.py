@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 import unittest
 
-from aegis.discovery import parse_lsblk_json
+from aegis.discovery import open_in_file_manager, parse_lsblk_json
 from aegis.models import MediaType, SafetyStatus
 
 
@@ -40,6 +40,8 @@ REAL_ARCH_TOPOLOGY = {
                             "path": "/dev/mapper/encrypted-external-hdd",
                             "type": "crypt",
                             "fstype": "btrfs",
+                            "label": "MyExternalEncryptedDrive",
+                            "fsused": 975028068352,
                             "mountpoints": ["/mnt/encrypted-external-hdd"],
                         }
                     ],
@@ -78,7 +80,7 @@ REAL_ARCH_TOPOLOGY = {
             "fstype": None,
             "subsystems": "block:nvme:pci",
             "children": [
-                {"name": "nvme0n1p1", "type": "part", "mountpoints": ["/boot"], "fstype": "vfat"},
+                {"name": "nvme0n1p1", "type": "part", "mountpoints": ["/boot"], "fstype": "vfat", "fsused": 89772032},
                 {"name": "nvme0n1p2", "type": "part", "mountpoints": ["[SWAP]"], "fstype": "swap"},
                 {
                     "name": "nvme0n1p3",
@@ -90,6 +92,7 @@ REAL_ARCH_TOPOLOGY = {
                             "name": "root",
                             "type": "crypt",
                             "fstype": "btrfs",
+                            "fsused": 268275322880,
                             "mountpoints": ["/home", "/"],
                         }
                     ],
@@ -118,6 +121,10 @@ class TestDiscovery(unittest.TestCase):
         self.assertFalse(nvme.is_selectable)
         self.assertEqual(nvme.detected_media, MediaType.NVME_SSD)
         self.assertIn("/", nvme.mountpoints)
+        self.assertTrue(nvme.has_home_dir)
+        self.assertTrue(nvme.has_os_root)
+        self.assertEqual(nvme.browsable_mountpoint, "/home")
+        self.assertEqual(nvme.used_bytes, 89772032 + 268275322880)
 
         # Open LUKS external HDD hard-blocked
         sda = by_name["sda"]
@@ -126,6 +133,15 @@ class TestDiscovery(unittest.TestCase):
         self.assertTrue(sda.has_luks)
         self.assertTrue(sda.has_open_crypt)
         self.assertEqual(sda.detected_media, MediaType.HDD)
+        self.assertEqual(sda.volume_labels, ("MyExternalEncryptedDrive",))
+        self.assertEqual(sda.used_bytes, 975028068352)
+        self.assertEqual(sda.browsable_mountpoint, "/mnt/encrypted-external-hdd")
+
+    def test_open_in_file_manager_dry_run_and_validation(self) -> None:
+        msg = open_in_file_manager("/run/media/user/USB64", dry_run=True)
+        self.assertIn("/run/media/user/USB64", msg)
+        with self.assertRaises(ValueError):
+            open_in_file_manager("[SWAP]", dry_run=True)
 
     def test_internal_sd_card_and_write_protect(self) -> None:
         payload = {

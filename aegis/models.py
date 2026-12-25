@@ -100,11 +100,37 @@ class WipeMethod(Enum):
         }[self]
 
     @property
+    def button_label(self) -> str:
+        return {
+            WipeMethod.ZERO_FILL: "Zero Fill · Standard",
+            WipeMethod.RANDOM_FILL: "Random Data · Most Secure",
+            WipeMethod.FLASH_DISCARD: "Flash Discard · Fastest",
+        }[self]
+
+    @property
+    def security_badge(self) -> tuple[str, str]:
+        """Return (badge_text, badge_style_kind) describing security/speed tradeoff."""
+        return {
+            WipeMethod.ZERO_FILL: ("✓ Recommended", "info"),
+            WipeMethod.RANDOM_FILL: ("★ Most Secure", "ready"),
+            WipeMethod.FLASH_DISCARD: ("⚡ Fastest (Flash)", "warning"),
+        }[self]
+
+    @property
     def subtitle(self) -> str:
         return {
-            WipeMethod.ZERO_FILL: "Overwrites every sector with zeros using direct I/O",
-            WipeMethod.RANDOM_FILL: "Overwrites every sector with cryptographic random bytes",
-            WipeMethod.FLASH_DISCARD: "Issues hardware TRIM/discard blocks (seconds on supported flash)",
+            WipeMethod.ZERO_FILL: (
+                "Standard (NIST 800-88 Clear) — Overwrites every sector with zeros via direct I/O. "
+                "Thorough for reuse or normal disposal."
+            ),
+            WipeMethod.RANDOM_FILL: (
+                "Most Secure — Overwrites every sector with cryptographic random bytes. "
+                "Hides used-space boundaries and resists forensic recovery."
+            ),
+            WipeMethod.FLASH_DISCARD: (
+                "Fastest (Hardware TRIM) — Clears flash blocks in seconds on supported drives; "
+                "controller-dependent, less verifiable than a full overwrite."
+            ),
         }[self]
 
 
@@ -157,10 +183,33 @@ class DriveInfo:
     supports_discard: bool
     safety_status: SafetyStatus
     safety_reason: str
+    used_bytes: int | None = None
+    volume_labels: tuple[str, ...] = ()
 
     @property
     def is_selectable(self) -> bool:
         return not self.safety_status.is_blocked and self.size_bytes > 0
+
+    @property
+    def has_home_dir(self) -> bool:
+        return any(mp == "/home" or mp.startswith("/home/") for mp in self.mountpoints)
+
+    @property
+    def has_os_root(self) -> bool:
+        return "/" in self.mountpoints
+
+    @property
+    def browsable_mountpoint(self) -> str | None:
+        """Return best real filesystem mountpoint to open in a file manager."""
+        real = [mp for mp in self.mountpoints if mp.startswith("/")]
+        if not real:
+            return None
+        for preferred in real:
+            if preferred.startswith(("/run/media/", "/media/", "/mnt/")):
+                return preferred
+        if "/home" in real:
+            return "/home"
+        return real[0]
 
     @property
     def display_name(self) -> str:

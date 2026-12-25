@@ -9,6 +9,7 @@ from PySide6.QtWidgets import (
     QFrame,
     QHBoxLayout,
     QLabel,
+    QPushButton,
     QVBoxLayout,
     QWidget,
 )
@@ -23,6 +24,7 @@ class DriveCard(QFrame):
 
     selected = Signal(object)  # DriveInfo
     media_changed = Signal(str, object)  # (drive_path, MediaType)
+    browse_requested = Signal(str)  # mountpoint path
 
     def __init__(self, drive: DriveInfo, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -84,11 +86,35 @@ class DriveCard(QFrame):
             rm_pill.setProperty("badge", "info")
             top_row.addWidget(rm_pill)
 
+        if drive.has_home_dir and drive.has_os_root:
+            home_pill = QLabel("🏠 OS & Home (/home)")
+            home_pill.setProperty("badge", "blocked")
+            top_row.addWidget(home_pill)
+        elif drive.has_home_dir:
+            home_pill = QLabel("🏠 Home Directory (/home)")
+            home_pill.setProperty("badge", "blocked")
+            top_row.addWidget(home_pill)
+        elif drive.has_os_root:
+            os_pill = QLabel("OS Root (/)")
+            os_pill.setProperty("badge", "blocked")
+            top_row.addWidget(os_pill)
+
+        if drive.volume_labels:
+            vol_pill = QLabel(f'"{drive.volume_labels[0]}"')
+            vol_pill.setProperty("badge", "neutral")
+            top_row.addWidget(vol_pill)
+
         top_row.addStretch()
         info_col.addLayout(top_row)
 
-        # Subtitle row: serial, mountpoints, or block reason
-        sub_parts = [format_bytes(drive.size_bytes)]
+        # Subtitle row: capacity + used space, serial, mountpoints, or block reason
+        if drive.used_bytes is not None and drive.size_bytes > 0:
+            used_pct = min(100, int(round((drive.used_bytes / drive.size_bytes) * 100)))
+            cap_text = f"{format_bytes(drive.used_bytes)} used of {format_bytes(drive.size_bytes)} ({used_pct}%)"
+        else:
+            cap_text = f"{format_bytes(drive.size_bytes)} · Unmounted"
+
+        sub_parts = [cap_text]
         if drive.serial:
             sub_parts.append(f"S/N {drive.serial}")
         if drive.safety_status.is_blocked or drive.safety_status is SafetyStatus.MOUNTED_WARNING:
@@ -121,16 +147,34 @@ class DriveCard(QFrame):
         status_badge.setProperty("badge", badge_kind)
         right_col.addWidget(status_badge, alignment=Qt.AlignmentFlag.AlignRight)
 
+        # Action row under badge: Browse button (for mounted drives) + Media override (when selected)
+        action_row = QHBoxLayout()
+        action_row.setSpacing(6)
+        action_row.setAlignment(Qt.AlignmentFlag.AlignRight)
+
+        self.browse_btn: QPushButton | None = None
+        if drive.browsable_mountpoint:
+            mp = drive.browsable_mountpoint
+            self.browse_btn = QPushButton("📂 Open Folder")
+            self.browse_btn.setProperty("variant", "ghost")
+            self.browse_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+            self.browse_btn.setToolTip(f"Open {mp} in your file manager to double-check its contents")
+            self.browse_btn.setStyleSheet("padding: 4px 10px; font-size: 11px; min-height: 16px;")
+            self.browse_btn.clicked.connect(lambda _checked=False, path=mp: self.browse_requested.emit(path))
+            action_row.addWidget(self.browse_btn)
+
         # Inline media-type selector (visible when selected so USB SD readers can pick SD Card in 1 click)
         self._media_combo = QComboBox()
         self._media_combo.setToolTip("Override detected media artwork (useful for generic USB SD card readers)")
-        self._media_combo.setFixedWidth(132)
+        self._media_combo.setFixedWidth(124)
         for mt in MediaType:
             self._media_combo.addItem(mt.label, mt)
         self._media_combo.setCurrentIndex(list(MediaType).index(self._media_type))
         self._media_combo.currentIndexChanged.connect(self._on_media_combo_changed)
         self._media_combo.setVisible(False)
-        right_col.addWidget(self._media_combo, alignment=Qt.AlignmentFlag.AlignRight)
+        action_row.addWidget(self._media_combo)
+
+        right_col.addLayout(action_row)
 
         root.addLayout(right_col)
         self._refresh_icon()

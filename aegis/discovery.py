@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import json
 import os
+import pwd
 import re
+import shutil
 import subprocess
 from typing import Any, Callable
 
@@ -38,7 +40,7 @@ LSBLK_CMD = [
     "-J",
     "-b",
     "-o",
-    "NAME,PATH,SIZE,TYPE,TRAN,RM,RO,ROTA,MODEL,VENDOR,SERIAL,MOUNTPOINTS,FSTYPE,SUBSYSTEMS",
+    "NAME,PATH,SIZE,TYPE,TRAN,RM,RO,ROTA,MODEL,VENDOR,SERIAL,MOUNTPOINTS,FSTYPE,LABEL,FSUSED,SUBSYSTEMS",
     "-e",
     "7,11,252",
 ]
@@ -63,14 +65,17 @@ def _as_int(value: Any) -> int:
 
 def _collect_descendants(
     node: dict[str, Any],
-) -> tuple[list[str], bool, bool]:
-    """Recursively collect (mountpoints, has_luks, has_open_crypt) from a block tree."""
+) -> tuple[list[str], bool, bool, int | None, list[str]]:
+    """Recursively collect (mountpoints, has_luks, has_open_crypt, used_bytes, labels)."""
     mountpoints: list[str] = []
+    labels: list[str] = []
     has_luks = False
     has_open_crypt = False
+    used_total = 0
+    saw_used = False
 
     def _walk(item: dict[str, Any], is_root: bool) -> None:
-        nonlocal has_luks, has_open_crypt
+        nonlocal has_luks, has_open_crypt, used_total, saw_used
 
         mps = item.get("mountpoints")
         if isinstance(mps, list):
@@ -81,6 +86,17 @@ def _collect_descendants(
             single_mp = item.get("mountpoint")
             if single_mp and isinstance(single_mp, str) and single_mp not in mountpoints:
                 mountpoints.append(single_mp)
+
+        lbl = (item.get("label") or "").strip()
+        if lbl and lbl not in labels:
+            labels.append(lbl)
+
+        fsused_raw = item.get("fsused")
+        if fsused_raw is not None and str(fsused_raw).strip() != "":
+            val = _as_int(fsused_raw)
+            if val >= 0:
+                used_total += val
+                saw_used = True
 
         fstype = (item.get("fstype") or "").strip()
         if fstype == "crypto_LUKS":
@@ -95,7 +111,7 @@ def _collect_descendants(
                 _walk(child, is_root=False)
 
     _walk(node, is_root=True)
-    return mountpoints, has_luks, has_open_crypt
+    return mountpoints, has_luks, has_open_crypt, (used_total if saw_used else None), labels
 
 
 def _is_system_mountpoint(mp: str) -> bool:
@@ -205,8 +221,9 @@ def parse_lsblk_json(
         rotational = _as_bool(dev.get("rota"))
         subsystems = (dev.get("subsystems") or "").strip()
 
-        mps_list, has_luks, has_open_crypt = _collect_descendants(dev)
+        mps_list, has_luks, has_open_crypt, used_bytes, labels_list = _collect_descendants(dev)
         mountpoints = tuple(mps_list)
+        volume_labels = tuple(labels_list)
         safety_status, safety_reason = classify_safety(
             mountpoints=mountpoints,
             has_open_crypt=has_open_crypt,
@@ -242,6 +259,8 @@ def parse_lsblk_json(
                 supports_discard=supports_discard,
                 safety_status=safety_status,
                 safety_reason=safety_reason,
+                used_bytes=used_bytes,
+                volume_labels=volume_labels,
             )
         )
 
@@ -298,6 +317,8 @@ def mock_drives() -> list[DriveInfo]:
             supports_discard=False,
             safety_status=SafetyStatus.MOUNTED_WARNING,
             safety_reason="Currently mounted at /run/media/user/USB64 — partitions will be unmounted before wiping.",
+            used_bytes=19_756_849_562,
+            volume_labels=("USB64",),
         ),
         DriveInfo(
             name="sdc",
@@ -355,6 +376,8 @@ def mock_drives() -> list[DriveInfo]:
             supports_discard=False,
             safety_status=SafetyStatus.BLOCKED_LUKS_OPEN,
             safety_reason="Active unlocked LUKS volume detected — unmount and close it first.",
+            used_bytes=975_028_068_352,
+            volume_labels=("MyExternalEncryptedDrive",),
         ),
         DriveInfo(
             name="nvme0n1",
@@ -374,8 +397,50 @@ def mock_drives() -> list[DriveInfo]:
             supports_discard=False,
             safety_status=SafetyStatus.BLOCKED_SYSTEM,
             safety_reason="Contains system mountpoint (/boot, [SWAP], /home, /) — cannot be wiped.",
+            used_bytes=268_365_094_912,
         ),
     ]
+
+
+def open_in_file_manager(
+    mountpoint: str,
+    dry_run: bool = False,
+    popen_fn: Callable[..., subprocess.Popen] = subprocess.Popen,
+) -> str:
+    """Open a mounted folder in the desktop user's file manager (dropping root under sudo)."""
+    if not mountpoint or not mountpoint.startswith("/"):
+        raise ValueError(f"Invalid mountpoint: {mountpoint}")
+    if dry_run:
+        return f"[DRY RUN] Would open {mountpoint} in your file manager."
+
+    opener = shutil.which("xdg-open")
+    if not opener:
+        raise RuntimeError("xdg-open is not installed.")
+
+    sudo_user = os.environ.get("SUDO_USER", "").strip()
+    if os.geteuid() == 0 and sudo_user and sudo_user != "root":
+        pw = pwd.getpwnam(sudo_user)
+        runtime_dir = f"/run/user/{pw.pw_uid}"
+        env_args = [
+            f"HOME={pw.pw_dir}",
+            f"XDG_RUNTIME_DIR={runtime_dir}",
+            f"DBUS_SESSION_BUS_ADDRESS=unix:path={runtime_dir}/bus",
+        ]
+        for key in ("DISPLAY", "WAYLAND_DISPLAY", "XAUTHORITY"):
+            val = os.environ.get(key)
+            if val:
+                env_args.append(f"{key}={val}")
+        cmd = ["sudo", "-u", sudo_user, "env", *env_args, opener, mountpoint]
+    else:
+        cmd = [opener, mountpoint]
+
+    popen_fn(
+        cmd,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        start_new_session=True,
+    )
+    return f"Opened {mountpoint} in file manager."
 
 
 def discover_drives(dry_run: bool = False) -> list[DriveInfo]:

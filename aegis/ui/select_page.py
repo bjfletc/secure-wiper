@@ -9,13 +9,14 @@ from PySide6.QtWidgets import (
     QFrame,
     QHBoxLayout,
     QLabel,
+    QMessageBox,
     QPushButton,
     QScrollArea,
     QVBoxLayout,
     QWidget,
 )
 
-from ..discovery import discover_drives
+from ..discovery import discover_drives, open_in_file_manager
 from ..models import DriveInfo, MediaType, WipeMethod
 from .drive_card import DriveCard
 
@@ -91,12 +92,15 @@ class SelectPage(QWidget):
         mc_layout.setSpacing(8)
 
         mc_header = QHBoxLayout()
+        mc_header.setSpacing(8)
         mc_title = QLabel("Wipe Method")
         mc_title.setObjectName("SectionLabel")
+        self._method_badge = QLabel("")
         self._method_desc = QLabel(self._method.subtitle)
         self._method_desc.setObjectName("HelperText")
+        self._method_desc.setWordWrap(True)
         mc_header.addWidget(mc_title)
-        mc_header.addSpacing(8)
+        mc_header.addWidget(self._method_badge)
         mc_header.addWidget(self._method_desc, stretch=1)
         mc_layout.addLayout(mc_header)
 
@@ -107,7 +111,7 @@ class SelectPage(QWidget):
         self._method_buttons: dict[WipeMethod, QPushButton] = {}
 
         for m in WipeMethod:
-            btn = QPushButton(m.title)
+            btn = QPushButton(m.button_label)
             btn.setCheckable(True)
             btn.setProperty("segmented", True)
             btn.setToolTip(m.subtitle)
@@ -119,6 +123,7 @@ class SelectPage(QWidget):
             btn_row.addWidget(btn, stretch=1)
 
         mc_layout.addLayout(btn_row)
+        self._update_method_badge()
         root.addWidget(method_card)
 
         # Footer action bar
@@ -190,6 +195,7 @@ class SelectPage(QWidget):
             card = DriveCard(drv)
             card.selected.connect(self._on_card_selected)
             card.media_changed.connect(self._on_media_changed)
+            card.browse_requested.connect(self._on_browse_requested)
             self._list_layout.addWidget(card)
             self._cards.append(card)
             if prev_path and drv.path == prev_path and drv.is_selectable:
@@ -213,9 +219,27 @@ class SelectPage(QWidget):
     def _on_media_changed(self, drive_path: str, media_type: MediaType) -> None:
         self._media_overrides[drive_path] = media_type
 
+    def _on_browse_requested(self, mountpoint: str) -> None:
+        try:
+            msg = open_in_file_manager(mountpoint, dry_run=self._dry_run)
+        except Exception as exc:  # noqa: BLE001
+            self._error_label.setText(f"Could not open {mountpoint}: {exc}")
+            self._error_banner.setVisible(True)
+            return
+        if self._dry_run:
+            QMessageBox.information(self, "Open Folder (Dry Run)", msg)
+
     def _select_method(self, method: WipeMethod) -> None:
         self._method = method
         self._method_desc.setText(method.subtitle)
+        self._update_method_badge()
+
+    def _update_method_badge(self) -> None:
+        badge_text, badge_kind = self._method.security_badge
+        self._method_badge.setText(badge_text)
+        self._method_badge.setProperty("badge", badge_kind)
+        self._method_badge.style().unpolish(self._method_badge)
+        self._method_badge.style().polish(self._method_badge)
 
     def _sync_controls(self) -> None:
         drv = self._selected_drive
@@ -241,6 +265,7 @@ class SelectPage(QWidget):
                 self._method = WipeMethod.ZERO_FILL
                 self._method_buttons[WipeMethod.ZERO_FILL].setChecked(True)
                 self._method_desc.setText(self._method.subtitle)
+                self._update_method_badge()
 
     def _emit_proceed(self) -> None:
         if self._selected_drive is None:

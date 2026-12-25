@@ -50,6 +50,16 @@ class TestAegisUIFlow(unittest.TestCase):
         usb_card._media_combo.setCurrentIndex(sd_idx)
         self.assertEqual(usb_card.media_type, MediaType.SD_CARD)
 
+        # Mounted card exposes Open Folder button; unmounted card does not
+        self.assertIsNotNone(usb_card.browse_btn)
+        sd_card = next(c for c in select._cards if c.drive.path == "/dev/mmcblk0")
+        self.assertIsNone(sd_card.browse_btn)
+
+        # Switching to Random Data updates security badge to Most Secure
+        QTest.mouseClick(select._method_buttons[WipeMethod.RANDOM_FILL], Qt.MouseButton.LeftButton)
+        self.assertIn("Most Secure", select._method_badge.text())
+        QTest.mouseClick(select._method_buttons[WipeMethod.ZERO_FILL], Qt.MouseButton.LeftButton)
+
         # Proceed to Step 2
         QTest.mouseClick(select.proceed_btn, Qt.MouseButton.LeftButton)
         self.assertEqual(self.win.stepper.current_step, 1)
