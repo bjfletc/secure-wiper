@@ -1,7 +1,7 @@
 # Spec: Aegis Drive Wiper Redesign (v2)
 
-> [!IMPORTANT]
-> **Live-Wipe Safety Hold:** No files, git branches, or `venv` packages inside [secure-wiper](file:///home/bjfletc/Antigravity%20Projects/_archive_legacy/Arch%20Linux%20Applications/secure-wiper) will be modified until the currently running `/dev/sdb` SD card wipe completes and you give the green light. Once cleared, this spec and [aegis_redesign_intent.md](file:///home/bjfletc/.gemini/antigravity/brain/cedea8cb-f5a1-452d-ba40-944d99d677e9/aegis_redesign_intent.md) will be committed onto a new feature branch at `docs/specs/aegis-redesign.md` and `docs/intent/aegis-redesign.md`.
+> [!NOTE]
+> This specification was drafted and approved prior to implementation on branch `feat/pyside6-redesign` alongside `docs/intent/aegis-redesign.md`.
 
 ---
 
@@ -39,7 +39,7 @@ Transform Aegis Drive Wiper from a rough `customtkinter` prototype into a produc
 |---|---|---|
 | Language | Python | `3.14.10` (existing `venv`) |
 | Desktop UI | `PySide6` (Qt6) | `6.12.1` (installed in `venv`) |
-| Imaging | `Pillow` | `12.2.0` (already in `venv`; optional asset prep & tint helpers) |
+| Imaging | Qt6 `QPixmap` / `QPainter` | Native PySide6 alpha-masked compositing (zero Pillow runtime dependency) |
 | Block Discovery | `lsblk -J -b` | `/usr/bin/lsblk` (JSON tree parsing) |
 | Telemetry | `/sys/block/<dev>/stat`, `/proc/meminfo` | Kernel-native physical sector write & dirty-page metrics |
 | Wipe Backends | `dd`, `blkdiscard`, `wipefs` | `/usr/bin/dd`, `/usr/bin/blkdiscard`, `/usr/bin/wipefs` |
@@ -51,7 +51,7 @@ Transform Aegis Drive Wiper from a rough `customtkinter` prototype into a produc
 
 ## 3. Commands
 
-All commands execute from `/home/bjfletc/Antigravity Projects/_archive_legacy/Arch Linux Applications/secure-wiper` (after the active wipe finishes and the feature branch is created):
+All commands execute from the repository root:
 
 ```bash
 # Install updated dependencies inside existing venv
@@ -77,7 +77,7 @@ git checkout -b feat/pyside6-redesign
 ```text
 secure-wiper/
 ├── secure_wiper.py              # Thin CLI/GUI entrypoint (Wayland/XCB guard, --dry-run flag, alias-compatible)
-├── requirements.txt             # Pinned dependencies (PySide6, Pillow)
+├── requirements.txt             # Pinned Python dependencies (PySide6)
 ├── README.md                    # Updated usage, features, dry-run, and Arch dependencies
 ├── TDD.md                       # Updated technical architecture doc
 ├── docs/
@@ -181,7 +181,7 @@ def partition_path(drive_path: str, partition_number: int = 1) -> str:
 - **Ask first:**
   - Installing any system Arch package (e.g., `ntfs-3g` if you want NTFS formatting enabled).
   - Modifying `~/.bashrc` or moving the repository out of `_archive_legacy`.
-  - Merging the feature branch to `main` or pushing to `origin` (`git@github.com:bjfletc/secure-wiper.git`).
+  - Merging the feature branch to `main` or pushing to `origin`.
 - **Never do:**
   - Touch any file, git branch, or `venv` in `secure-wiper/` while the current `/dev/sdb` SD card wipe is still running.
   - Run destructive `dd`, `blkdiscard`, `parted`, or `mkfs` commands against any real device during development or automated tests.

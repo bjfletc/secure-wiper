@@ -20,9 +20,9 @@ REAL_ARCH_TOPOLOGY = {
             "rm": False,
             "ro": False,
             "rota": True,
-            "model": "WDC WD102FZBX-00CCNA0",
+            "model": "WDC WD102FZBX",
             "vendor": "ATA     ",
-            "serial": "WD-BC07N2HJ",
+            "serial": "WD-MOCK-9001",
             "mountpoints": [],
             "fstype": None,
             "subsystems": "block:scsi:pci",
@@ -40,9 +40,9 @@ REAL_ARCH_TOPOLOGY = {
                             "path": "/dev/mapper/encrypted-external-hdd",
                             "type": "crypt",
                             "fstype": "btrfs",
-                            "label": "MyExternalEncryptedDrive",
+                            "label": "EncryptedBackup",
                             "fsused": 975028068352,
-                            "mountpoints": ["/mnt/encrypted-external-hdd"],
+                            "mountpoints": ["/mnt/encrypted-backup"],
                         }
                     ],
                 }
@@ -59,7 +59,7 @@ REAL_ARCH_TOPOLOGY = {
             "rota": True,
             "model": "Storage Device",
             "vendor": "Mass    ",
-            "serial": "121220160204",
+            "serial": "USB-MOCK-0002",
             "mountpoints": [],
             "fstype": None,
             "subsystems": "block:scsi:usb:pci",
@@ -73,9 +73,9 @@ REAL_ARCH_TOPOLOGY = {
             "rm": False,
             "ro": False,
             "rota": False,
-            "model": "Corsair MP700 ELITE",
+            "model": "NVMe System SSD",
             "vendor": None,
-            "serial": "AA0DB518005GDT",
+            "serial": "NVME-MOCK-0001",
             "mountpoints": [],
             "fstype": None,
             "subsystems": "block:nvme:pci",
@@ -133,9 +133,9 @@ class TestDiscovery(unittest.TestCase):
         self.assertTrue(sda.has_luks)
         self.assertTrue(sda.has_open_crypt)
         self.assertEqual(sda.detected_media, MediaType.HDD)
-        self.assertEqual(sda.volume_labels, ("MyExternalEncryptedDrive",))
+        self.assertEqual(sda.volume_labels, ("EncryptedBackup",))
         self.assertEqual(sda.used_bytes, 975028068352)
-        self.assertEqual(sda.browsable_mountpoint, "/mnt/encrypted-external-hdd")
+        self.assertEqual(sda.browsable_mountpoint, "/mnt/encrypted-backup")
 
     def test_open_in_file_manager_dry_run_and_validation(self) -> None:
         msg = open_in_file_manager("/run/media/user/USB64", dry_run=True)
