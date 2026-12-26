@@ -5,11 +5,17 @@ from __future__ import annotations
 
 import argparse
 import os
+from pathlib import Path
 import sys
 
 
-def _configure_qt_platform() -> None:
-    """Ensure reliable Qt launch under sudo on Wayland desktops via XCB fallback."""
+def _configure_qt_environment() -> None:
+    """Ensure clean Qt launch under sudo/pkexec on Wayland desktops via XCB fallback."""
+    if os.geteuid() == 0 and not os.environ.get("DBUS_SESSION_BUS_ADDRESS"):
+        existing = os.environ.get("QT_LOGGING_RULES", "").strip()
+        suppress = "qt.qpa.theme.dbus=false;qt.qpa.theme.gnome=false"
+        os.environ["QT_LOGGING_RULES"] = f"{existing};{suppress}" if existing else suppress
+
     if os.environ.get("QT_QPA_PLATFORM"):
         return
     runtime_dir = os.environ.get("XDG_RUNTIME_DIR", "")
@@ -35,13 +41,20 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
 
 def main(argv: list[str] | None = None) -> int:
     args = parse_args(argv)
-    _configure_qt_platform()
+    _configure_qt_environment()
 
+    from PySide6.QtGui import QIcon
     from PySide6.QtWidgets import QApplication
     from aegis.ui.main_window import AegisMainWindow
 
     app = QApplication(sys.argv[:1])
     app.setApplicationName("Aegis Drive Wiper")
+    app.setDesktopFileName("aegis-drive-wiper")
+
+    icon_path = Path(__file__).resolve().parent / "assets" / "aegis_app_icon.png"
+    if icon_path.exists():
+        app.setWindowIcon(QIcon(str(icon_path)))
+
     window = AegisMainWindow(dry_run=args.dry_run)
     window.show()
     return app.exec()

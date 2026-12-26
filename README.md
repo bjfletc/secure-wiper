@@ -43,12 +43,16 @@ python3 -m venv venv && ./venv/bin/pip install -r requirements.txt
 ./venv/bin/python secure_wiper.py --dry-run
 ```
 
-When you are ready to wipe a real drive, launch with `sudo`:
+When you are ready to wipe a real drive, launch with `sudo` — or install the **GNOME / Desktop Application Launcher** (adds an app icon and triggers the native Polkit password prompt automatically):
 ```bash
+# Option A: Install into GNOME / desktop app launcher (uses native pkexec password dialog)
+./install-desktop.sh
+
+# Option B: Launch from terminal
 sudo ./venv/bin/python secure_wiper.py
 ```
 
-*(Tip: add an alias to `~/.bashrc` or `~/.zshrc` for one-word launching:)*
+*(Optional shell alias for `~/.bashrc` or `~/.zshrc`:)*
 ```bash
 alias secure-wiper='sudo "/path/to/secure-wiper/venv/bin/python" "/path/to/secure-wiper/secure_wiper.py"'
 ```

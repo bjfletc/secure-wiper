@@ -123,9 +123,13 @@ class TestFormatEngine(unittest.TestCase):
         part = runner.run()
         self.assertEqual(part, "/dev/mmcblk0p1")
         self.assertIn(["parted", "-s", "/dev/mmcblk0", "mklabel", "msdos"], cmds)
-        self.assertIn(["parted", "-a", "opt", "-s", "/dev/mmcblk0", "mkpart", "primary", "0%", "100%"], cmds)
+        self.assertIn(
+            ["parted", "-a", "opt", "-s", "/dev/mmcblk0", "mkpart", "primary", "ntfs", "1MiB", "100%"],
+            cmds,
+        )
         self.assertIn(["/usr/bin/mkfs.exfat", "-L", "MY_SD", "/dev/mmcblk0p1"], cmds)
         self.assertIn(["sync"], cmds)
+        self.assertIn(["udevadm", "trigger", "--action=change", "/dev/mmcblk0p1"], cmds)
 
 
 if __name__ == "__main__":

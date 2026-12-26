@@ -67,6 +67,14 @@ _FILESYSTEM_DEFINITIONS: tuple[dict, ...] = (
 )
 
 
+_PARTED_FS_HINT: dict[str, str] = {
+    "exfat": "ntfs",
+    "ntfs": "ntfs",
+    "vfat": "fat32",
+    "ext4": "ext4",
+}
+
+
 def partition_path(drive_path: str, partition_number: int = 1) -> str:
     """Return kernel partition node for sd*, nvme*n*, mmcblk*, loop*, etc."""
     if not drive_path:
@@ -284,9 +292,21 @@ class FormatRunner:
 
         self.run_fn(["udevadm", "settle"], capture_output=True, check=False)
 
-        self.on_status("Creating primary partition (100%)...")
+        self.on_status("Creating aligned primary partition (1MiB–100%)...")
+        parted_fs = _PARTED_FS_HINT.get(self.options.filesystem, "ext4")
         res_part = self._run_with_retry(
-            ["parted", "-a", "opt", "-s", self.drive.path, "mkpart", "primary", "0%", "100%"],
+            [
+                "parted",
+                "-a",
+                "opt",
+                "-s",
+                self.drive.path,
+                "mkpart",
+                "primary",
+                parted_fs,
+                "1MiB",
+                "100%",
+            ],
             attempts=2,
         )
         if res_part.returncode != 0:
@@ -310,6 +330,9 @@ class FormatRunner:
             raise FormatError(res_fs.stderr.strip() or res_fs.stdout.strip() or f"mkfs.{self.options.filesystem} failed")
 
         self.run_fn(["sync"], capture_output=True, check=False)
+        # Notify udev/udisks2 so desktop file managers (e.g. GNOME Files) detect the new volume immediately
+        self.run_fn(["udevadm", "trigger", "--action=change", part], capture_output=True, check=False)
+        self.run_fn(["udevadm", "settle"], capture_output=True, check=False)
         return part
 
     def _run_with_retry(self, cmd: list[str], attempts: int = 2) -> subprocess.CompletedProcess:
