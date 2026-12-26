@@ -110,6 +110,10 @@ class TestFormatEngine(unittest.TestCase):
 
         def fake_run(cmd, **_kwargs):
             cmds.append(cmd)
+            if any("udisksctl" in arg for arg in cmd):
+                return subprocess.CompletedProcess(
+                    cmd, 0, stdout="Mounted /dev/mmcblk0p1 at /run/media/user/MY_SD.\n", stderr=""
+                )
             return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
 
         runner = FormatRunner(
@@ -120,8 +124,9 @@ class TestFormatEngine(unittest.TestCase):
             which_fn=lambda b: f"/usr/bin/{b}",
             sleep_fn=lambda _: None,
         )
-        part = runner.run()
+        part, mountpoint = runner.run()
         self.assertEqual(part, "/dev/mmcblk0p1")
+        self.assertEqual(mountpoint, "/run/media/user/MY_SD")
         self.assertIn(["parted", "-s", "/dev/mmcblk0", "mklabel", "msdos"], cmds)
         self.assertIn(
             ["parted", "-a", "opt", "-s", "/dev/mmcblk0", "mkpart", "primary", "ntfs", "1MiB", "100%"],
@@ -129,6 +134,7 @@ class TestFormatEngine(unittest.TestCase):
         )
         self.assertIn(["/usr/bin/mkfs.exfat", "-L", "MY_SD", "/dev/mmcblk0p1"], cmds)
         self.assertIn(["sync"], cmds)
+        self.assertIn(["udevadm", "trigger", "--action=change", "/dev/mmcblk0"], cmds)
         self.assertIn(["udevadm", "trigger", "--action=change", "/dev/mmcblk0p1"], cmds)
 
 

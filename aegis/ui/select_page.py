@@ -25,6 +25,7 @@ class SelectPage(QWidget):
     """Step 1 screen: pick an eligible drive and choose the wipe method."""
 
     proceed_requested = Signal(object, object, object)  # (DriveInfo, MediaType, WipeMethod)
+    format_only_requested = Signal(object, object)  # (DriveInfo, MediaType)
 
     def __init__(self, dry_run: bool = False, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -131,6 +132,13 @@ class SelectPage(QWidget):
         self._selection_hint = QLabel("Select an eligible drive above to continue.")
         self._selection_hint.setObjectName("HelperText")
         footer.addWidget(self._selection_hint, stretch=1)
+
+        self.format_only_btn = QPushButton("Format Only...")
+        self.format_only_btn.setProperty("variant", "ghost")
+        self.format_only_btn.setToolTip("Skip full sector wipe and jump straight to partitioning & formatting")
+        self.format_only_btn.setEnabled(False)
+        self.format_only_btn.clicked.connect(self._emit_format_only)
+        footer.addWidget(self.format_only_btn)
 
         self.proceed_btn = QPushButton("Continue to Confirmation →")
         self.proceed_btn.setProperty("variant", "primary")
@@ -247,12 +255,14 @@ class SelectPage(QWidget):
 
         if drv is None:
             self.proceed_btn.setEnabled(False)
+            self.format_only_btn.setEnabled(False)
             self._selection_hint.setText("Select an eligible drive above to continue.")
             discard_btn.setEnabled(False)
             discard_btn.setToolTip("Select a drive to check TRIM / Flash Discard support.")
             return
 
         self.proceed_btn.setEnabled(True)
+        self.format_only_btn.setEnabled(True)
         self._selection_hint.setText(f"Target selected: {drv.display_name} ({drv.path})")
 
         if drv.supports_discard:
@@ -272,3 +282,9 @@ class SelectPage(QWidget):
             return
         media = self._media_overrides.get(self._selected_drive.path, self._selected_drive.detected_media)
         self.proceed_requested.emit(self._selected_drive, media, self._method)
+
+    def _emit_format_only(self) -> None:
+        if self._selected_drive is None:
+            return
+        media = self._media_overrides.get(self._selected_drive.path, self._selected_drive.detected_media)
+        self.format_only_requested.emit(self._selected_drive, media)

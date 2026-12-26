@@ -32,6 +32,7 @@ class AegisMainWindow(QMainWindow):
         self._selected_drive: DriveInfo | None = None
         self._selected_media: MediaType = MediaType.SD_CARD
         self._selected_method: WipeMethod = WipeMethod.ZERO_FILL
+        self._format_only = False
 
         self.setWindowTitle("Aegis Drive Wiper — DRY RUN" if dry_run else "Aegis Drive Wiper")
         self.resize(940, 700)
@@ -79,8 +80,9 @@ class AegisMainWindow(QMainWindow):
 
         # Wire navigation signals
         self.select_page.proceed_requested.connect(self._go_to_confirm)
+        self.select_page.format_only_requested.connect(self._go_to_confirm_format_only)
         self.confirm_page.back_requested.connect(self._go_to_select)
-        self.confirm_page.confirmed.connect(self._go_to_wipe)
+        self.confirm_page.confirmed.connect(self._on_confirmed)
         self.wipe_page.continue_to_format.connect(self._go_to_format)
         self.wipe_page.done_unallocated.connect(self._go_to_select)
         self.format_page.wipe_another_requested.connect(self._go_to_select)
@@ -97,9 +99,24 @@ class AegisMainWindow(QMainWindow):
         self._selected_drive = drive
         self._selected_media = media
         self._selected_method = method
-        self.confirm_page.configure(drive, media, method)
+        self._format_only = False
+        self.confirm_page.configure(drive, media, method, format_only=False)
         self.stepper.set_step(1)
         self.stack.setCurrentWidget(self.confirm_page)
+
+    def _go_to_confirm_format_only(self, drive: DriveInfo, media: MediaType) -> None:
+        self._selected_drive = drive
+        self._selected_media = media
+        self._format_only = True
+        self.confirm_page.configure(drive, media, self._selected_method, format_only=True)
+        self.stepper.set_step(1)
+        self.stack.setCurrentWidget(self.confirm_page)
+
+    def _on_confirmed(self) -> None:
+        if self._format_only:
+            self._go_to_format()
+        else:
+            self._go_to_wipe()
 
     def _go_to_wipe(self) -> None:
         if self._selected_drive is None:

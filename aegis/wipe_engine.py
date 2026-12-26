@@ -11,7 +11,7 @@ import threading
 import time
 from typing import Callable
 
-from PySide6.QtCore import QObject, Signal
+from PySide6.QtCore import QObject, Signal, Slot
 
 from .models import (
     DriveInfo,
@@ -189,6 +189,7 @@ class WipeRunner:
             except OSError:
                 pass
 
+    @Slot()
     def run(self) -> None:
         """Execute the configured wipe synchronously (call from worker thread)."""
         assert_drive_wipeable(self.drive)
@@ -534,6 +535,7 @@ class WipeWorker(QObject):
     def cancel(self) -> None:
         self._runner.cancel()
 
+    @Slot()
     def run(self) -> None:
         try:
             self._runner.run()

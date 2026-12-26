@@ -3,13 +3,14 @@
 from __future__ import annotations
 
 import os
+import pwd
 import re
 import shutil
 import subprocess
 import time
 from typing import Callable
 
-from PySide6.QtCore import QObject, Signal
+from PySide6.QtCore import QObject, Signal, Slot
 
 from .models import (
     DriveInfo,
@@ -221,6 +222,72 @@ def build_mkfs_command(
     raise FormatError(f"Unsupported filesystem: {fs_type}")
 
 
+def _desktop_user_env_prefix() -> list[str]:
+    """Build `sudo -u <SUDO_USER> env ...` prefix when running elevated under sudo/pkexec."""
+    sudo_user = os.environ.get("SUDO_USER", "").strip()
+    if os.geteuid() == 0 and sudo_user and sudo_user != "root":
+        pw = pwd.getpwnam(sudo_user)
+        runtime_dir = f"/run/user/{pw.pw_uid}"
+        env_args = [
+            f"HOME={pw.pw_dir}",
+            f"XDG_RUNTIME_DIR={runtime_dir}",
+            f"DBUS_SESSION_BUS_ADDRESS=unix:path={runtime_dir}/bus",
+        ]
+        for key in ("DISPLAY", "WAYLAND_DISPLAY", "XAUTHORITY"):
+            val = os.environ.get(key)
+            if val:
+                env_args.append(f"{key}={val}")
+        return ["sudo", "-u", sudo_user, "env", *env_args]
+    return []
+
+
+def mount_partition_for_user(
+    part_path: str,
+    dry_run: bool = False,
+    run_fn: Callable[..., subprocess.CompletedProcess] = subprocess.run,
+    which_fn: Callable[[str], str | None] = shutil.which,
+) -> str | None:
+    """Mount a newly formatted partition via udisksctl so desktop file explorers show it.
+
+    Returns the mountpoint path if mounted, or None if udisksctl is unavailable/declined.
+    """
+    if dry_run:
+        return f"/run/media/user/{part_path.rsplit('/', 1)[-1]}"
+    udisksctl = which_fn("udisksctl")
+    if not udisksctl:
+        return None
+    cmd = [*_desktop_user_env_prefix(), udisksctl, "mount", "-b", part_path, "--no-user-interaction"]
+    res = run_fn(cmd, capture_output=True, text=True, check=False)
+    if res.returncode != 0:
+        return None
+    # Typical output: "Mounted /dev/sdb1 at /run/media/user/LABEL."
+    match = re.search(r"\bat\s+(/\S+?)\.?\s*$", res.stdout.strip())
+    return match.group(1) if match else None
+
+
+def unmount_partition(
+    part_path: str,
+    dry_run: bool = False,
+    run_fn: Callable[..., subprocess.CompletedProcess] = subprocess.run,
+    which_fn: Callable[[str], str | None] = shutil.which,
+) -> None:
+    """Safely unmount a partition via udisksctl (with umount fallback) and flush buffers."""
+    if dry_run:
+        return
+    udisksctl = which_fn("udisksctl")
+    if udisksctl:
+        cmd = [*_desktop_user_env_prefix(), udisksctl, "unmount", "-b", part_path, "--no-user-interaction"]
+        res = run_fn(cmd, capture_output=True, text=True, check=False)
+        if res.returncode == 0:
+            run_fn(["sync"], capture_output=True, check=False)
+            return
+    res = run_fn(["umount", part_path], capture_output=True, text=True, check=False)
+    if res.returncode != 0:
+        err = res.stderr.strip() or res.stdout.strip() or f"Could not unmount {part_path}"
+        raise FormatError(err)
+    run_fn(["sync"], capture_output=True, check=False)
+
+
 class FormatRunner:
     """Partitions and formats a wiped block device cleanly with udev synchronization."""
 
@@ -244,8 +311,8 @@ class FormatRunner:
         self.which_fn = which_fn
         self.sleep_fn = sleep_fn
 
-    def run(self) -> str:
-        """Partition and format the drive; returns the created partition path."""
+    def run(self) -> tuple[str, str | None]:
+        """Partition and format the drive; returns (partition_path, mountpoint_or_none)."""
         assert_drive_wipeable(self.drive)
         label_err = validate_volume_label(self.options.volume_label.strip(), self.options.filesystem)
         if label_err:
@@ -259,11 +326,13 @@ class FormatRunner:
                 f"[DRY RUN] Creating {self.options.scheme.parted_label.upper()} partition table...",
                 f"[DRY RUN] Creating primary partition {part}...",
                 f"[DRY RUN] Formatting {part} as {self.options.filesystem}...",
+                f"[DRY RUN] Mounting {part} for file explorer...",
             )
             for msg in steps:
                 self.on_status(msg)
-                self.sleep_fn(0.35)
-            return part
+                self.sleep_fn(0.25)
+            mp = mount_partition_for_user(part, dry_run=True)
+            return part, mp
 
         mkfs_cmd = build_mkfs_command(
             fs_type=self.options.filesystem,
@@ -330,10 +399,19 @@ class FormatRunner:
             raise FormatError(res_fs.stderr.strip() or res_fs.stdout.strip() or f"mkfs.{self.options.filesystem} failed")
 
         self.run_fn(["sync"], capture_output=True, check=False)
-        # Notify udev/udisks2 so desktop file managers (e.g. GNOME Files) detect the new volume immediately
+        # Notify udev/udisks2 for BOTH parent disk and new partition so GNOME Files sees it immediately
+        self.run_fn(["udevadm", "trigger", "--action=change", self.drive.path], capture_output=True, check=False)
         self.run_fn(["udevadm", "trigger", "--action=change", part], capture_output=True, check=False)
         self.run_fn(["udevadm", "settle"], capture_output=True, check=False)
-        return part
+
+        self.on_status(f"Mounting {part} for desktop file explorer...")
+        mountpoint = mount_partition_for_user(
+            part,
+            dry_run=False,
+            run_fn=self.run_fn,
+            which_fn=self.which_fn,
+        )
+        return part, mountpoint
 
     def _run_with_retry(self, cmd: list[str], attempts: int = 2) -> subprocess.CompletedProcess:
         res: subprocess.CompletedProcess | None = None
@@ -351,7 +429,7 @@ class FormatWorker(QObject):
     """Qt worker wrapper executing FormatRunner inside a QThread."""
 
     status_changed = Signal(str)
-    finished_ok = Signal(str)  # partition path
+    finished_ok = Signal(str, str)  # (partition_path, mountpoint_or_empty)
     failed = Signal(str)
 
     def __init__(self, drive: DriveInfo, options: FormatOptions, dry_run: bool = False) -> None:
@@ -363,10 +441,11 @@ class FormatWorker(QObject):
             on_status=self.status_changed.emit,
         )
 
+    @Slot()
     def run(self) -> None:
         try:
-            part = self._runner.run()
+            part, mountpoint = self._runner.run()
         except Exception as exc:  # noqa: BLE001
             self.failed.emit(str(exc))
         else:
-            self.finished_ok.emit(part)
+            self.finished_ok.emit(part, mountpoint or "")

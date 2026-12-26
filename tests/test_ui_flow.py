@@ -3,11 +3,12 @@
 from __future__ import annotations
 
 import os
+import time
 import unittest
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import Qt, QThread
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
 
@@ -133,6 +134,58 @@ class TestAegisUIFlow(unittest.TestCase):
         QTest.mouseClick(fmt.skip_btn, Qt.MouseButton.LeftButton)
         self.assertTrue(fmt.wipe_another_btn.isVisible())
         self.assertTrue(fmt.close_btn.isVisible())
+
+    def test_format_worker_runs_on_qthread_and_updates_gui_on_main_thread(self) -> None:
+        """Regression test: FormatWorker status_changed/finished_ok must execute on GUI thread."""
+        drive = self.win.select_page._drives[0]
+        fmt = self.win.format_page
+        self.win.stack.setCurrentWidget(fmt)
+        fmt.configure(drive, MediaType.SD_CARD)
+
+        main_thread = QApplication.instance().thread()
+        observed_threads: list[QThread] = []
+        orig_banner = fmt._show_banner
+
+        def trace_banner(*args, **kwargs) -> None:
+            observed_threads.append(QThread.currentThread())
+            orig_banner(*args, **kwargs)
+
+        fmt._show_banner = trace_banner  # type: ignore[method-assign]
+        fmt._start_format()
+
+        deadline = time.time() + 5.0
+        while fmt.is_running and time.time() < deadline:
+            QApplication.processEvents()
+            time.sleep(0.02)
+        if fmt._thread is not None:
+            fmt._thread.wait(2000)
+        QApplication.processEvents()
+
+        self.assertFalse(fmt.is_running)
+        self.assertGreaterEqual(len(observed_threads), 3)
+        for t in observed_threads:
+            self.assertEqual(t, main_thread)
+        self.assertTrue(fmt.open_files_btn.isVisible())
+        self.assertTrue(fmt.unmount_btn.isVisible())
+
+        # Clicking Safely Unmount disables mount/unmount buttons and marks safe to remove
+        QTest.mouseClick(fmt.unmount_btn, Qt.MouseButton.LeftButton)
+        self.assertFalse(fmt.unmount_btn.isEnabled())
+        self.assertIn("Safely unmounted", fmt._status_lbl.text())
+
+    def test_format_only_shortcut_routes_confirm_to_format(self) -> None:
+        select = self.win.select_page
+        sd_card = select._cards[0]
+        QTest.mouseClick(sd_card, Qt.MouseButton.LeftButton)
+        QTest.mouseClick(select.format_only_btn, Qt.MouseButton.LeftButton)
+
+        self.assertEqual(self.win.stepper.current_step, 1)
+        confirm = self.win.confirm_page
+        confirm.phrase_input.setText(CONFIRM_PHRASE)
+        QTest.mouseClick(confirm.destroy_btn, Qt.MouseButton.LeftButton)
+
+        self.assertEqual(self.win.stepper.current_step, 3)
+        self.assertEqual(self.win.stack.currentWidget(), self.win.format_page)
 
 
 if __name__ == "__main__":

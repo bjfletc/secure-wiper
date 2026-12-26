@@ -139,7 +139,13 @@ class ConfirmPage(QWidget):
         footer.addWidget(self.destroy_btn)
         root.addLayout(footer)
 
-    def configure(self, drive: DriveInfo, media_type: MediaType, method: WipeMethod) -> None:
+    def configure(
+        self,
+        drive: DriveInfo,
+        media_type: MediaType,
+        method: WipeMethod,
+        format_only: bool = False,
+    ) -> None:
         self._drive = drive
         base = load_media_pixmap(media_type, size=64)
         self._media_icon.setPixmap(_tint_pixmap(base, QColor("#EF4444")))
@@ -147,7 +153,12 @@ class ConfirmPage(QWidget):
         self._drive_title.setText(f"{drive.display_name}  ({format_bytes(drive.size_bytes)})")
         sn = f" · S/N {drive.serial}" if drive.serial else ""
         self._drive_path_meta.setText(f"{drive.path} · {drive.transport.upper()} · {media_type.label}{sn}")
-        self._method_meta.setText(f"Wipe Method: {method.title} — {method.subtitle}")
+        if format_only:
+            self._method_meta.setText("Action: Format Only — Skips full sector wipe and replaces partition table & filesystem")
+            self.destroy_btn.setText("Proceed to Format")
+        else:
+            self._method_meta.setText(f"Wipe Method: {method.title} — {method.subtitle}")
+            self.destroy_btn.setText("Destroy All Data")
 
         if drive.mountpoints:
             mps = ", ".join(drive.mountpoints)

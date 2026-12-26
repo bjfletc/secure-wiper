@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from PySide6.QtCore import Qt, QThread, Signal
+from PySide6.QtCore import Qt, QThread, Signal, Slot
 from PySide6.QtGui import QColor
 from PySide6.QtWidgets import (
     QButtonGroup,
@@ -10,16 +10,19 @@ from PySide6.QtWidgets import (
     QHBoxLayout,
     QLabel,
     QLineEdit,
+    QMessageBox,
     QPushButton,
     QRadioButton,
     QVBoxLayout,
     QWidget,
 )
 
+from ..discovery import open_in_file_manager
 from ..format_engine import (
     FormatWorker,
     probe_filesystems,
     recommend_defaults,
+    unmount_partition,
     validate_volume_label,
 )
 from ..models import (
@@ -52,6 +55,8 @@ class FormatPage(QWidget):
         self._thread: QThread | None = None
         self._worker: FormatWorker | None = None
         self._is_running = False
+        self._formatted_part: str = ""
+        self._formatted_mountpoint: str = ""
 
         root = QVBoxLayout(self)
         root.setContentsMargins(24, 18, 24, 20)
@@ -177,6 +182,18 @@ class FormatPage(QWidget):
         self.wipe_another_btn.clicked.connect(self.wipe_another_requested.emit)
         footer.addWidget(self.wipe_another_btn)
 
+        self.open_files_btn = QPushButton("📂 Open in Files")
+        self.open_files_btn.setProperty("variant", "ghost")
+        self.open_files_btn.setVisible(False)
+        self.open_files_btn.clicked.connect(self._on_open_formatted)
+        footer.addWidget(self.open_files_btn)
+
+        self.unmount_btn = QPushButton("⏏ Safely Unmount")
+        self.unmount_btn.setProperty("variant", "ghost")
+        self.unmount_btn.setVisible(False)
+        self.unmount_btn.clicked.connect(self._on_unmount_formatted)
+        footer.addWidget(self.unmount_btn)
+
         footer.addStretch()
 
         self.close_btn = QPushButton("Close")
@@ -267,12 +284,16 @@ class FormatPage(QWidget):
                     self._selected_fs = spec.fs_type
                     break
 
+        self._formatted_part = ""
+        self._formatted_mountpoint = ""
         self.label_input.clear()
         self._status_banner.setVisible(False)
         self.skip_btn.setVisible(True)
         self.skip_btn.setEnabled(True)
         self.format_btn.setVisible(True)
         self.wipe_another_btn.setVisible(False)
+        self.open_files_btn.setVisible(False)
+        self.unmount_btn.setVisible(False)
         self.close_btn.setVisible(False)
         self._set_inputs_enabled(True)
         self._validate_form()
@@ -354,30 +375,77 @@ class FormatPage(QWidget):
 
         self._thread.started.connect(self._worker.run)
         self._worker.status_changed.connect(
-            lambda msg: self._show_banner(msg, "SurfaceCard", "#CBD5E1")
+            self._on_status_changed,
+            Qt.ConnectionType.QueuedConnection,
         )
-        self._worker.finished_ok.connect(self._on_finished_ok)
-        self._worker.failed.connect(self._on_failed)
+        self._worker.finished_ok.connect(
+            self._on_finished_ok,
+            Qt.ConnectionType.QueuedConnection,
+        )
+        self._worker.failed.connect(
+            self._on_failed,
+            Qt.ConnectionType.QueuedConnection,
+        )
         self._worker.finished_ok.connect(self._thread.quit)
         self._worker.failed.connect(self._thread.quit)
         self._thread.finished.connect(self._cleanup_thread)
         self._thread.start()
 
-    def _on_finished_ok(self, part_path: str) -> None:
+    @Slot(str)
+    def _on_status_changed(self, msg: str) -> None:
+        self._show_banner(msg, "SurfaceCard", "#CBD5E1")
+
+    @Slot(str, str)
+    def _on_finished_ok(self, part_path: str, mountpoint: str) -> None:
         self._is_running = False
+        self._formatted_part = part_path
+        self._formatted_mountpoint = mountpoint
         self.format_active_changed.emit(False)
         spec = next((s for s in self._fs_specs if s.fs_type == self._selected_fs), None)
         fs_name = spec.display_name if spec else self._selected_fs
-        self._show_banner(
-            f"✓ Successfully formatted {part_path} as {fs_name} ({self._scheme.name}). Safe to remove.",
-            "SuccessBanner",
-            "#86EFAC",
-        )
+        if mountpoint:
+            msg = f"✓ Formatted {part_path} as {fs_name} ({self._scheme.name}) — Mounted at {mountpoint}."
+        else:
+            msg = f"✓ Successfully formatted {part_path} as {fs_name} ({self._scheme.name}). Safe to remove."
+        self._show_banner(msg, "SuccessBanner", "#86EFAC")
         self.skip_btn.setVisible(False)
         self.format_btn.setVisible(False)
         self.wipe_another_btn.setVisible(True)
+        self.open_files_btn.setVisible(bool(mountpoint))
+        self.open_files_btn.setEnabled(bool(mountpoint))
+        self.unmount_btn.setVisible(bool(mountpoint))
+        self.unmount_btn.setEnabled(bool(mountpoint))
         self.close_btn.setVisible(True)
 
+    def _on_open_formatted(self) -> None:
+        if not self._formatted_mountpoint:
+            return
+        try:
+            msg = open_in_file_manager(self._formatted_mountpoint, dry_run=self._dry_run)
+        except Exception as exc:  # noqa: BLE001
+            self._show_banner(f"✕ Could not open folder: {exc}", "DangerBanner", "#FCA5A5")
+            return
+        if self._dry_run:
+            QMessageBox.information(self, "Open in Files (Dry Run)", msg)
+
+    def _on_unmount_formatted(self) -> None:
+        if not self._formatted_part:
+            return
+        try:
+            unmount_partition(self._formatted_part, dry_run=self._dry_run)
+        except Exception as exc:  # noqa: BLE001
+            self._show_banner(f"✕ Could not unmount {self._formatted_part}: {exc}", "DangerBanner", "#FCA5A5")
+            return
+        self._formatted_mountpoint = ""
+        self.open_files_btn.setEnabled(False)
+        self.unmount_btn.setEnabled(False)
+        self._show_banner(
+            f"✓ Safely unmounted {self._formatted_part}. You can now physically remove the drive.",
+            "SuccessBanner",
+            "#86EFAC",
+        )
+
+    @Slot(str)
     def _on_failed(self, err: str) -> None:
         self._is_running = False
         self.format_active_changed.emit(False)

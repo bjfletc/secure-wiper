@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from PySide6.QtCore import Qt, QThread, Signal
+from PySide6.QtCore import Qt, QThread, Signal, Slot
 from PySide6.QtWidgets import (
     QFrame,
     QGridLayout,
@@ -174,11 +174,26 @@ class WipePage(QWidget):
         self._worker.moveToThread(self._thread)
 
         self._thread.started.connect(self._worker.run)
-        self._worker.telemetry_updated.connect(self.apply_telemetry)
-        self._worker.phase_changed.connect(self._on_phase_changed)
-        self._worker.finished_ok.connect(self._on_finished_ok)
-        self._worker.cancelled.connect(self._on_cancelled)
-        self._worker.failed.connect(self._on_failed)
+        self._worker.telemetry_updated.connect(
+            self.apply_telemetry,
+            Qt.ConnectionType.QueuedConnection,
+        )
+        self._worker.phase_changed.connect(
+            self._on_phase_changed,
+            Qt.ConnectionType.QueuedConnection,
+        )
+        self._worker.finished_ok.connect(
+            self._on_finished_ok,
+            Qt.ConnectionType.QueuedConnection,
+        )
+        self._worker.cancelled.connect(
+            self._on_cancelled,
+            Qt.ConnectionType.QueuedConnection,
+        )
+        self._worker.failed.connect(
+            self._on_failed,
+            Qt.ConnectionType.QueuedConnection,
+        )
 
         for sig in (self._worker.finished_ok, self._worker.cancelled, self._worker.failed):
             sig.connect(self._thread.quit)
@@ -212,9 +227,11 @@ class WipePage(QWidget):
         self.io_badge.style().unpolish(self.io_badge)
         self.io_badge.style().polish(self.io_badge)
 
+    @Slot(str)
     def _on_phase_changed(self, phase: str) -> None:
         self.phase_title.setText(phase)
 
+    @Slot(object)
     def apply_telemetry(self, telem: WipeTelemetry) -> None:
         self.phase_title.setText(telem.phase)
         self.media_widget.set_progress(telem.percent, indeterminate=telem.indeterminate)
@@ -256,6 +273,7 @@ class WipePage(QWidget):
         else:
             self._set_io_badge("● Slow Device I/O", "warning")
 
+    @Slot()
     def _on_finished_ok(self) -> None:
         self._is_running = False
         self.wipe_active_changed.emit(False)
@@ -276,6 +294,7 @@ class WipePage(QWidget):
         self.done_btn.setVisible(True)
         self.continue_btn.setEnabled(True)
 
+    @Slot()
     def _on_cancelled(self) -> None:
         self._is_running = False
         self.wipe_active_changed.emit(False)
@@ -292,6 +311,7 @@ class WipePage(QWidget):
         self.done_btn.setVisible(True)
         self.continue_btn.setEnabled(False)
 
+    @Slot(str)
     def _on_failed(self, error_message: str) -> None:
         self._is_running = False
         self.wipe_active_changed.emit(False)
